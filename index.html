@@ -123,11 +123,6 @@
     </div>
 
     <script>
-        // =========================================================================
-        // 💌 MESAJ BIRAKMA ALANI:
-        // Yeni mesaj yazmak istediğinde sadece "mesaj"ı değiştir ve "id"yi artır
-        // (Örn: "not_03", "not_04"). Yeni id girdiğinde ekranında otomatik açılır.
-        // =========================================================================
         const SURPRIZ_NOT = {
             id: "not_02",
             baslik: "Günün Sürpriz Notu",
@@ -135,7 +130,7 @@
         };
 
         const SHEET_URL = 'https://script.google.com/macros/s/AKfycbxJY8XCu5fOOamo25oO5gqbtTruwonV88kh0SnLH4ZRtORxIfP87Nft00al856x6G-k/exec';
-        const BATCH_SIZE = 30;
+        const BATCH_SIZE = 10;
         const QUEUE_KEY = 'gulsen_pending_answers_v1';
         let pendingAnswers = [];
         try { pendingAnswers = JSON.parse(localStorage.getItem(QUEUE_KEY) || '[]'); } catch(e) {}
@@ -144,6 +139,18 @@
 
         function persistPendingAnswers() {
             try { localStorage.setItem(QUEUE_KEY, JSON.stringify(pendingAnswers)); } catch(e) {}
+        }
+
+        function buildParams(batch) {
+            const params = new URLSearchParams();
+            params.append('action', 'saveBatch');
+            params.append('payload', JSON.stringify(batch));
+            params.append('tarih', '');
+            params.append('kategori', '');
+            params.append('durum', '');
+            params.append('seviye', '');
+            params.append('dogruSayisi', '');
+            return params;
         }
 
         function sendDataToSheet(category, durum, seviye, dogruSayisi) {
@@ -166,20 +173,10 @@
             const batch = pendingAnswers.slice(0, BATCH_SIZE);
             batchSending = true;
 
-            const params = new URLSearchParams();
-            params.append('action', 'saveBatch');
-            params.append('payload', JSON.stringify(batch));
-            params.append('tarih', '');
-            params.append('kategori', '');
-            params.append('durum', '');
-            params.append('seviye', '');
-            params.append('dogruSayisi', '');
-
             fetch(SHEET_URL, {
                 method: 'POST',
                 mode: 'no-cors',
-                keepalive: true,
-                body: params
+                body: buildParams(batch)
             })
             .then(() => {
                 pendingAnswers.splice(0, batch.length);
@@ -197,19 +194,23 @@
             });
         }
 
-        // Sayfa açıldığında, internet geldiğinde veya sekme kapatılırken/arka plana atılırken bekleyenleri yolla
+        function flushWithBeacon() {
+            if (pendingAnswers.length === 0) return;
+            const batch = pendingAnswers.slice(0, BATCH_SIZE);
+            if (navigator.sendBeacon && navigator.sendBeacon(SHEET_URL, buildParams(batch))) {
+                pendingAnswers.splice(0, batch.length);
+                persistPendingAnswers();
+            } else {
+                flushAnswerBatch(true);
+            }
+        }
+
         window.addEventListener('load', () => setTimeout(() => flushAnswerBatch(true), 1000));
         window.addEventListener('online', () => flushAnswerBatch(true));
         document.addEventListener('visibilitychange', () => {
-            if (document.visibilityState === 'hidden' && pendingAnswers.length > 0) {
-                flushAnswerBatch(true);
-            }
+            if (document.visibilityState === 'hidden') flushWithBeacon();
         });
-        window.addEventListener('pagehide', () => {
-            if (pendingAnswers.length > 0) {
-                flushAnswerBatch(true);
-            }
-        });
+        window.addEventListener('pagehide', flushWithBeacon);
 
         const memory = {
             data: {},
