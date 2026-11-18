@@ -20,17 +20,6 @@
     </style>
 </head>
 <body id="pageBody" class="min-h-screen flex flex-col items-center justify-center p-2 sm:p-4">
-    <!-- Gizli Veri Gönderim Formu ve Iframe -->
-    <iframe name="hidden_iframe" id="hidden_iframe" style="display:none;"></iframe>
-    <form id="sheetForm" action="https://script.google.com/macros/s/AKfycbxJY8XCu5fOOamo25oO5gqbtTruwonV88kh0SnLH4ZRtORxIfP87Nft00al856x6G-k/exec" method="POST" target="hidden_iframe" style="display:none;">
-        <input type="hidden" name="action" value="saveBatch">
-        <input type="hidden" name="payload" id="form_payload">
-        <input type="hidden" name="tarih" id="form_tarih">
-        <input type="hidden" name="kategori" id="form_kategori">
-        <input type="hidden" name="durum" id="form_durum">
-        <input type="hidden" name="seviye" id="form_seviye">
-        <input type="hidden" name="dogruSayisi" id="form_dogruSayisi">
-    </form>
 
     <div id="mainContainer" class="w-full max-w-md rounded-3xl shadow-2xl overflow-hidden flex flex-col transition-all duration-300">
         <!-- Header & Theme Selector Bar -->
@@ -145,6 +134,7 @@
             mesaj: "Aşkım seni çok seviyorum başaracaksın 🫶🏻"
         };
 
+        const SHEET_URL = 'https://script.google.com/macros/s/AKfycbxJY8XCu5fOOamo25oO5gqbtTruwonV88kh0SnLH4ZRtORxIfP87Nft00al856x6G-k/exec';
         const BATCH_SIZE = 30;
         const QUEUE_KEY = 'gulsen_pending_answers_v1';
         let pendingAnswers = [];
@@ -164,35 +154,62 @@
                 kategori: category, durum, seviye, dogruSayisi
             });
             persistPendingAnswers();
-            flushAnswerBatch();
-        }
-
-        function flushAnswerBatch() {
-            if (batchSending || pendingAnswers.length < BATCH_SIZE) return;
-            const batch = pendingAnswers.slice(0, BATCH_SIZE);
-            const iframe = document.getElementById('hidden_iframe');
-            const form = document.getElementById('sheetForm');
-            batchSending = true;
-            document.getElementById('form_payload').value = JSON.stringify(batch);
-            let timeout = setTimeout(() => finish(false), 20000);
-            function finish(ok) {
-                if (!batchSending) return;
-                clearTimeout(timeout);
-                iframe.removeEventListener('load', onLoad);
-                if (ok) {
-                    pendingAnswers.splice(0, batch.length);
-                    persistPendingAnswers();
-                }
-                batchSending = false;
-                if (ok && pendingAnswers.length >= BATCH_SIZE) flushAnswerBatch();
+            if (pendingAnswers.length >= BATCH_SIZE) {
+                flushAnswerBatch(false);
             }
-            function onLoad() { finish(true); }
-            iframe.addEventListener('load', onLoad);
-            try { form.submit(); } catch(e) { finish(false); }
         }
 
-        window.addEventListener('load', () => setTimeout(flushAnswerBatch, 1000));
-        window.addEventListener('online', flushAnswerBatch);
+        function flushAnswerBatch(forceAll = false) {
+            if (batchSending || pendingAnswers.length === 0) return;
+            if (!forceAll && pendingAnswers.length < BATCH_SIZE) return;
+
+            const batch = pendingAnswers.slice(0, BATCH_SIZE);
+            batchSending = true;
+
+            const params = new URLSearchParams();
+            params.append('action', 'saveBatch');
+            params.append('payload', JSON.stringify(batch));
+            params.append('tarih', '');
+            params.append('kategori', '');
+            params.append('durum', '');
+            params.append('seviye', '');
+            params.append('dogruSayisi', '');
+
+            fetch(SHEET_URL, {
+                method: 'POST',
+                mode: 'no-cors',
+                keepalive: true,
+                body: params
+            })
+            .then(() => {
+                pendingAnswers.splice(0, batch.length);
+                persistPendingAnswers();
+                batchSending = false;
+                if (!document.getElementById('statsModal').classList.contains('hidden')) {
+                    renderStatsContent();
+                }
+                if (pendingAnswers.length >= BATCH_SIZE || (forceAll && pendingAnswers.length > 0)) {
+                    flushAnswerBatch(forceAll);
+                }
+            })
+            .catch(() => {
+                batchSending = false;
+            });
+        }
+
+        // Sayfa açıldığında, internet geldiğinde veya sekme kapatılırken/arka plana atılırken bekleyenleri yolla
+        window.addEventListener('load', () => setTimeout(() => flushAnswerBatch(true), 1000));
+        window.addEventListener('online', () => flushAnswerBatch(true));
+        document.addEventListener('visibilitychange', () => {
+            if (document.visibilityState === 'hidden' && pendingAnswers.length > 0) {
+                flushAnswerBatch(true);
+            }
+        });
+        window.addEventListener('pagehide', () => {
+            if (pendingAnswers.length > 0) {
+                flushAnswerBatch(true);
+            }
+        });
 
         const memory = {
             data: {},
@@ -485,6 +502,14 @@
                 `;
                 body.appendChild(div);
             }
+
+            let syncDiv = document.createElement('div');
+            syncDiv.className = "p-3 rounded-2xl bg-black/5 dark:bg-white/5 border border-black/10 dark:border-white/10 flex justify-between items-center text-xs";
+            syncDiv.innerHTML = `
+                <span>☁️ Tabloya Gönderilmeyi Bekleyen: <b>${pendingAnswers.length}</b></span>
+                ${pendingAnswers.length > 0 ? `<button onclick="flushAnswerBatch(true)" class="px-3 py-1.5 rounded-lg font-bold text-white bg-emerald-600 hover:bg-emerald-700 transition">Şimdi Gönder</button>` : `<span class="text-emerald-500 font-bold">Güncel ✓</span>`}
+            `;
+            body.appendChild(syncDiv);
         }
 
         function getRandomInt(min, max) { return Math.floor(Math.random() * (max - min + 1)) + min; }
